@@ -11,16 +11,35 @@ import java.util.Locale
 class VoiceAssistant(private val context: Context) : TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ready = false
+    private var usingEspeakDirect = false
     var isPersianTtsAvailable: Boolean = false
         private set
     var isMuted: Boolean = false
     var lastMessage: String = ""
         private set
-    var engineStatusFa: String = "در حال آماده‌سازی صدا..."
+    var engineStatusFa: String = "در حال اتصال به موتور صدای فارسی..."
         private set
 
     init {
-        tts = TextToSpeech(context.applicationContext, this)
+        initTts(tryEspeakDirect = true)
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return runCatching {
+            context.packageManager.getPackageInfo(pkg, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun initTts(tryEspeakDirect: Boolean) {
+        val espeakPkg = "com.reecedunn.espeak"
+        if (tryEspeakDirect && isPackageInstalled(espeakPkg)) {
+            usingEspeakDirect = true
+            tts = TextToSpeech(context.applicationContext, this, espeakPkg)
+        } else {
+            usingEspeakDirect = false
+            tts = TextToSpeech(context.applicationContext, this)
+        }
     }
 
     override fun onInit(status: Int) {
@@ -41,16 +60,26 @@ class VoiceAssistant(private val context: Context) : TextToSpeech.OnInitListener
 
             if (fa != TextToSpeech.LANG_MISSING_DATA && fa != TextToSpeech.LANG_NOT_SUPPORTED && fa != null && fa >= 0) {
                 isPersianTtsAvailable = true
-                engineStatusFa = "صدای فارسی فعال است ✅"
+                engineStatusFa = if (usingEspeakDirect) {
+                    "صدای فارسی (eSpeak NG مستقیم) فعال است ✅"
+                } else {
+                    "صدای فارسی فعال است ✅"
+                }
             } else {
                 isPersianTtsAvailable = false
                 tts?.setLanguage(Locale.US)
-                engineStatusFa = "بسته فارسی نصب نیست — پخش زنگ + صدای انگلیسی"
+                engineStatusFa = "بسته فارسی یافت نشد — پخش زنگ + صدای انگلیسی"
             }
             ready = true
+        } else if (usingEspeakDirect) {
+            // اگر اتصال مستقیم به eSpeak به هر دلیلی شکست خورد، برمی‌گردیم به موتور پیش‌فرض گوشی
+            usingEspeakDirect = false
+            tts?.shutdown()
+            tts = null
+            initTts(tryEspeakDirect = false)
         } else {
             ready = false
-            engineStatusFa = "موتور صوتی گوشی در دسترس نیست (فقط زنگ راهنما)"
+            engineStatusFa = "موتور صوتی در دسترس نیست (فقط زنگ راهنما)"
         }
     }
 
