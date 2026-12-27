@@ -1,0 +1,2 @@
+-keep class org.osmdroid.** { *; }
+-dontwarn okhttp3.**
