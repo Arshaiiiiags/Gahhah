@@ -4,7 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
@@ -32,8 +36,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Flag
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
@@ -66,7 +69,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -80,7 +82,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -132,10 +133,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun createVehicleDrawable(context: Context): BitmapDrawable {
+    val size = 96
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = AndroidColor.argb(90, 0, 212, 255)
+    canvas.drawCircle(size / 2f, size / 2f, 44f, paint)
+    paint.color = AndroidColor.parseColor("#00D4FF")
+    canvas.drawCircle(size / 2f, size / 2f, 28f, paint)
+    paint.color = AndroidColor.WHITE
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 6f
+    canvas.drawCircle(size / 2f, size / 2f, 28f, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.parseColor("#0A1020")
+    canvas.drawCircle(size / 2f, size / 2f, 10f, paint)
+    return BitmapDrawable(context.resources, bmp)
+}
+
 @Composable
 fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val vehicleIcon = remember { createVehicleDrawable(context) }
 
     var origin by remember { mutableStateOf(IranPlaces.defaultOrigin) }
     var originLabel by remember { mutableStateOf("موقعیت فعلی (مشهد)") }
@@ -145,6 +166,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
     var currentStepIndex by remember { mutableIntStateOf(0) }
     var isNavigating by remember { mutableStateOf(false) }
     var isSimulating by remember { mutableStateOf(false) }
+    var followCamera by remember { mutableStateOf(true) }
     var speedKmh by remember { mutableDoubleStateOf(0.0) }
     var isMuted by remember { mutableStateOf(false) }
     var isNightMap by remember { mutableStateOf(true) }
@@ -166,7 +188,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
         if (last != null) {
             origin = GeoPoint(last.latitude, last.longitude)
             originLabel = "موقعیت GPS شما"
-            mapViewRef?.controller?.animateTo(origin)
+            mapViewRef?.controller?.animateTo(origin, 16.5, 500L)
             speedKmh = (last.speed * 3.6).coerceAtLeast(0.0)
         }
         val listener = object : LocationListener {
@@ -174,6 +196,9 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                 if (!isSimulating) {
                     origin = GeoPoint(loc.latitude, loc.longitude)
                     speedKmh = (loc.speed * 3.6).coerceAtLeast(0.0)
+                    if (isNavigating && followCamera) {
+                        mapViewRef?.controller?.animateTo(origin, 17.5, 450L)
+                    }
                 }
             }
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -181,7 +206,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             override fun onProviderDisabled(provider: String) {}
         }
         runCatching {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2500L, 5f, listener)
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 4f, listener)
         }
     }
 
@@ -202,6 +227,11 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
         )
     }
 
+    fun snapCameraToVehicle(zoom: Double = 17.5) {
+        followCamera = true
+        mapViewRef?.controller?.animateTo(origin, zoom, 600L)
+    }
+
     fun calculateRoute(dest: PlaceItem) {
         destination = dest
         showSearchSheet = false
@@ -210,52 +240,78 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             val r = RoutingClient.fetchRoute(origin, dest.point, selectedVehicle)
             route = r
             currentStepIndex = 0
-            statusToast = if (r.isOfflineEstimate) "مسیر تقریبی آفلاین نمایش داده شد" else "مسیر آماده حرکت است"
-            mapViewRef?.controller?.setZoom(13.8)
-            mapViewRef?.controller?.animateTo(origin)
+            statusToast = if (r.isOfflineEstimate) "مسیر تقریبی آفلاین آماده شد" else "مسیر آماده حرکت است"
+            mapViewRef?.controller?.animateTo(origin, 14.5, 600L)
             voiceAssistant.speak(
-                "مسیر به ${dest.name} با ${selectedVehicle.titleFa} آماده شد. مسافت ${RoutingClient.formatDistanceFa(r.totalDistanceMeters)}، زمان تقریبی ${RoutingClient.formatDurationFa(r.totalDurationSeconds)}."
+                "مسیر به ${dest.name} با ${selectedVehicle.titleFa} آماده شد.",
+                kind = TurnKind.STRAIGHT,
+                englishFallback = "Route ready. Press start navigation."
             )
         }
     }
 
-    // Simulation loop so user can test full voice turn-by-turn immediately
+    fun startNavigation(simulate: Boolean) {
+        val r = route ?: return
+        if (r.points.isEmpty()) return
+        origin = r.points.first()
+        currentStepIndex = 0
+        isNavigating = true
+        isSimulating = simulate
+        followCamera = true
+        mapViewRef?.controller?.setZoom(17.5)
+        mapViewRef?.controller?.setCenter(origin)
+        mapViewRef?.controller?.animateTo(origin, 17.5, 450L)
+
+        val firstStep = r.steps.firstOrNull()
+        voiceAssistant.speak(
+            firstStep?.instructionFa ?: "شروع به حرکت کنید و مستقیم بروید.",
+            kind = firstStep?.kind ?: TurnKind.STRAIGHT,
+            englishFallback = "Start driving. Go straight ahead."
+        )
+    }
+
     LaunchedEffect(isSimulating, route) {
         val r = route ?: return@LaunchedEffect
         if (!isSimulating || r.points.isEmpty()) return@LaunchedEffect
         isNavigating = true
         speedKmh = selectedVehicle.avgSpeedKmh
         var idx = 0
-        var lastSpokenStep = -1
+        var lastSpokenStep = 0
         while (isSimulating && idx < r.points.size) {
             origin = r.points[idx]
-            mapViewRef?.controller?.animateTo(origin)
+            if (followCamera) {
+                mapViewRef?.controller?.animateTo(origin, 17.5, 500L)
+            }
             val progress = idx.toDouble() / r.points.size.coerceAtLeast(1)
             val stepIdx = (progress * r.steps.size).toInt().coerceIn(0, (r.steps.size - 1).coerceAtLeast(0))
             currentStepIndex = stepIdx
             if (stepIdx != lastSpokenStep && r.steps.isNotEmpty()) {
                 lastSpokenStep = stepIdx
-                voiceAssistant.speak(r.steps[stepIdx].instructionFa)
+                val step = r.steps[stepIdx]
+                voiceAssistant.speak(step.instructionFa, kind = step.kind)
             }
             idx++
-            delay(1800L)
+            delay(1000L)
         }
         if (isSimulating) {
-            voiceAssistant.speak("به مقصد رسیدید. سفر خوبی داشته باشید!")
+            voiceAssistant.speak(
+                "به مقصد رسیدید. سفر خوبی داشته باشید!",
+                kind = TurnKind.ARRIVE,
+                englishFallback = "You have arrived at your destination."
+            )
             isSimulating = false
             speedKmh = 0.0
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Real Interactive OpenStreetMap (osmdroid)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 MapView(ctx).apply {
                     setTileSource(TileSourceFactory.MAPNIK)
                     setMultiTouchControls(true)
-                    controller.setZoom(13.5)
+                    controller.setZoom(14.5)
                     controller.setCenter(origin)
                     mapViewRef = this
                 }
@@ -279,7 +335,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
 
                 map.overlays.clear()
 
-                // Tap on map to set destination
                 map.overlays.add(
                     MapEventsOverlay(object : MapEventsReceiver {
                         override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean = false
@@ -292,24 +347,22 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                     })
                 )
 
-                // Route polyline
                 route?.let { r ->
                     val line = Polyline(map).apply {
                         setPoints(r.points)
                         outlinePaint.color = AndroidColor.parseColor("#00D4FF")
-                        outlinePaint.strokeWidth = 14f
+                        outlinePaint.strokeWidth = 16f
                     }
                     map.overlays.add(line)
                 }
 
-                // Origin marker
                 map.overlays.add(Marker(map).apply {
                     position = origin
+                    icon = vehicleIcon
                     title = "${selectedVehicle.emoji} $originLabel"
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                 })
 
-                // Destination marker
                 destination?.let { d ->
                     map.overlays.add(Marker(map).apply {
                         position = d.point
@@ -318,7 +371,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                     })
                 }
 
-                // Community report markers
                 reports.forEach { rep ->
                     map.overlays.add(Marker(map).apply {
                         position = rep.point
@@ -331,7 +383,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             }
         )
 
-        // Top Bar: Turn Banner (when navigating) OR Search Bar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -394,14 +445,17 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                     color = Color(0xEE11192E),
                     shadowElevation = 8.dp
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("نشان‌تور • مسیریاب ایران", color = Color(0xFF00D4FF), fontWeight = FontWeight.Black, fontSize = 16.sp)
+                            Text("نشان‌تور • مسیریاب ایران", color = Color(0xFF00D4FF), fontWeight = FontWeight.Black, fontSize = 15.sp)
                             Row {
+                                IconButton(onClick = { voiceAssistant.openTtsSettings() }) {
+                                    Icon(Icons.Default.Settings, null, tint = Color(0xFFF59E0B))
+                                }
                                 IconButton(onClick = { isNightMap = !isNightMap }) {
                                     Icon(if (isNightMap) Icons.Default.LightMode else Icons.Default.DarkMode, null, tint = Color.White)
                                 }
@@ -413,6 +467,12 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                                 }
                             }
                         }
+
+                        Text(
+                            text = voiceAssistant.engineStatusFa,
+                            color = if (voiceAssistant.isPersianTtsAvailable) Color(0xFF22C55E) else Color(0xFFF59E0B),
+                            fontSize = 11.sp
+                        )
 
                         OutlinedTextField(
                             value = searchQuery,
@@ -477,7 +537,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             }
         }
 
-        // Right-side Waze Floating Buttons (GPS, Report)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -485,7 +544,10 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FloatingActionButton(
-                onClick = { requestGpsUpdate() },
+                onClick = {
+                    if (isNavigating || isSimulating) snapCameraToVehicle(17.5)
+                    else requestGpsUpdate()
+                },
                 containerColor = Color(0xEE131C31),
                 contentColor = Color(0xFF00D4FF),
                 shape = CircleShape,
@@ -501,7 +563,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
             ) { Icon(Icons.Default.Report, null) }
         }
 
-        // Bottom Dashboard Card
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -517,7 +578,6 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Speedometer
                     Box(
                         modifier = Modifier
                             .size(56.dp)
@@ -539,12 +599,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                                 fontWeight = FontWeight.Black,
                                 fontSize = 15.sp
                             )
-                            Text(
-                                destination?.name ?: "",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
+                            Text(destination?.name ?: "", color = Color(0xFFCBD5E1), fontSize = 12.sp, maxLines = 1)
                         } else {
                             Text(
                                 statusToast ?: "مقصد را جستجو کنید یا روی نقشه نگه دارید",
@@ -565,8 +620,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                                     isSimulating = false
                                     speedKmh = 0.0
                                 } else {
-                                    isNavigating = true
-                                    route?.steps?.firstOrNull()?.let { voiceAssistant.speak(it.instructionFa) }
+                                    startNavigation(simulate = false)
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -578,13 +632,20 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                         }
 
                         Button(
-                            onClick = { isSimulating = !isSimulating },
+                            onClick = {
+                                if (isSimulating) {
+                                    isSimulating = false
+                                    speedKmh = 0.0
+                                } else {
+                                    startNavigation(simulate = true)
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00D4FF))
                         ) {
                             Icon(if (isSimulating) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = Color.Black)
                             Spacer(Modifier.size(4.dp))
-                            Text(if (isSimulating) "توقف تست" else "تست صوتی", color = Color.Black, fontWeight = FontWeight.Bold)
+                            Text(if (isSimulating) "توقف تست" else "تست حرکت", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -602,7 +663,7 @@ fun NeshanTourScreen(voiceAssistant: VoiceAssistant) {
                         Button(
                             onClick = {
                                 reports.add(MapReport(type = rep, point = origin))
-                                voiceAssistant.speak("گزارش ${rep.titleFa} ثبت شد.")
+                                voiceAssistant.speak("گزارش ${rep.titleFa} ثبت شد.", kind = TurnKind.STRAIGHT, englishFallback = "Report submitted")
                                 statusToast = "${rep.emoji} ${rep.titleFa} روی نقشه ثبت شد"
                                 showReportDialog = false
                             },
